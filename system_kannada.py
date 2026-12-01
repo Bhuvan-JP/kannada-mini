@@ -7,7 +7,9 @@ import threading
 import time
 import tkinter as tk
 
-AI_SERVER_URL = "http://127.0.0.1:8000/predict"
+AI_SERVER_BASE = "http://127.0.0.1:8000"
+TRANSLITERATE_URL = f"{AI_SERVER_BASE}/transliterate"
+AI_SERVER_URL = f"{AI_SERVER_BASE}/predict"
 
 
 # --- Windows API for Caret (Cursor) Tracking ---
@@ -48,7 +50,7 @@ window_x, window_y = 20, 70
 request_seq = 0
 
 
-# --- 1. Transliteration (Google Input Tools) ---
+# --- 1. Transliteration + Acronyms (FastAPI with Google Input Tools Fallback) ---
 def fetch_transliteration(word, seq):
     global suggestions, display_text, mode
     if not word.strip():
@@ -56,11 +58,36 @@ def fetch_transliteration(word, seq):
         mode = "idle"
         display_text = ""
         return
+
+    # Try local FastAPI server first (handles acronyms + Google Input Tools)
     try:
-        url = f"https://inputtools.google.com/request?text={word}&itc=kn-t-i0-und&num=5"
-        res = requests.get(url, timeout=2)
+        res = requests.get(
+            TRANSLITERATE_URL,
+            params={"text": word, "num": 5},
+            timeout=2,
+        )
+        if res.ok:
+            data = res.json()
+            if seq != request_seq or word != typed_buffer:
+                return
+            sugs = data.get("suggestions", [])
+            if sugs:
+                suggestions = sugs
+                mode = "transliterate"
+                sug_str = "   ".join([f"{i+1}:{s}" for i, s in enumerate(suggestions)])
+                display_text = f" {word} ➜ {sug_str} "
+                return
+    except Exception:
+        pass  # Fall back to Google Input Tools if FastAPI is offline
+
+    # Direct Google Input Tools fallback
+    try:
+        res = requests.get(
+            "https://inputtools.google.com/request",
+            params={"text": word, "itc": "kn-t-i0-und", "num": 5},
+            timeout=2,
+        )
         data = res.json()
-        # Ignore stale responses if the user already typed more letters
         if seq != request_seq or word != typed_buffer:
             return
         if data[0] == "SUCCESS":
@@ -165,7 +192,7 @@ def on_key_event(event):
             display_text = ""
 
             if key == "space":
-                sentence_history.append(word)
+                sentence_history.extend(word.split())
                 sentence_history = sentence_history[-12:]
                 threading.Thread(
                     target=replace_text,
@@ -201,7 +228,7 @@ def on_key_event(event):
             mode = "idle"
             display_text = ""
 
-            sentence_history.append(word)
+            sentence_history.extend(word.split())
             sentence_history = sentence_history[-12:]
 
             if current_mode == "transliterate":
@@ -236,9 +263,12 @@ def on_key_event(event):
             display_text = ""
         return
 
-    # English alphabet letters -> switch to transliteration mode
+    # English alphabet letters -> preserve case (Shift / Caps Lock) for acronym detection
     if len(key) == 1 and key.isascii() and key.isalpha():
-        typed_buffer += key
+        caps_on = bool(ctypes.windll.user32.GetKeyState(0x14) & 1)
+        shift_on = keyboard.is_pressed("shift")
+        char = key.upper() if (caps_on ^ shift_on) else key.lower()
+        typed_buffer += char
         request_seq += 1
         pos = get_caret_position()
         if pos:
