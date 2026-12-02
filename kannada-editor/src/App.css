@@ -19,7 +19,12 @@ html, body, #root {
   position: relative;
   min-height: 100vh;
   width: 100%;
-  background: radial-gradient(circle at 50% 25%, var(--parchment-glow) 0%, var(--parchment) 75%);
+  background-color: var(--parchment);
+  background-image: url('/suddhi-bg.png');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
   color: var(--ink);
   font-family: 'Inter', 'Segoe UI', 'Noto Sans Kannada', 'Nirmala UI', sans-serif;
   overflow-x: hidden;
